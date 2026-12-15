@@ -1,0 +1,60 @@
+# Pipeline CI/CD Agritech : test -> build -> déploiement
+name: CI/CD Agritech
+
+# Déclencheurs : push ou proposition de modification sur main, ou lancement manuel
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+env:
+  IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/agritech-api   # nom de l'image
+
+jobs:
+  # Tests : API (tests unitaires) et interface (vérification de syntaxe)
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4          # récupère le code du dépôt
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -r api/requirements.txt -r app/requirements.txt pytest httpx
+      - run: pytest -v                     # 7 tests unitaires de l'API
+      - run: python -m py_compile app/app.py   # l'interface ne contient pas d'erreur de syntaxe
+
+  # Build : construction de l'image Docker + test d'intégration (le conteneur répond-il ?)
+  build:
+    needs: test                            # ne démarre que si les tests ont réussi
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t agritech-api ./api
+      - run: docker run -d -p 8000:8000 agritech-api    # -d : conteneur lancé en arrière-plan
+      - run: |
+          # --retry : attend que l'API démarre ; --fail : échoue si l'API renvoie une erreur
+          curl --fail --retry 10 --retry-connrefused --retry-delay 2 http://localhost:8000/
+          curl --fail -X POST http://localhost:8000/predict -H "Content-Type: application/json" \
+            -d '{"rainfall_mm": 600, "temperature_celsius": 25, "fertilizer_used": true, "irrigation_used": false, "crop": "Rice"}'
+
+  # Déploiement : publication de l'image sur le registre GitHub
+  deploy:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write                      # autorise la publication dans le registre
+    steps:
+      - uses: actions/checkout@v4
+      # Connexion avec un jeton fourni automatiquement par GitHub : pas de secret écrit dans le code
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      # Deux étiquettes : "latest" et l'identifiant du commit (pour relier chaque image à son code)
+      - run: |
+          docker build -t $IMAGE_NAME:latest -t $IMAGE_NAME:${{ github.sha }} ./api
+          docker push --all-tags $IMAGE_NAME
