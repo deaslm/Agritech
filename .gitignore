@@ -1,0 +1,14 @@
+# Environnement virtuel
+.venv/
+
+# Fichiers générés automatiquement par Python et pytest
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Données : trop lourdes
+data/
+
+# Suivi MLflow local
+mlruns/
+mlflow.db

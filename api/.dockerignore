@@ -1,0 +1,3 @@
+# Fichiers à ne pas copier dans l'image Docker
+__pycache__/
+*.pyc
